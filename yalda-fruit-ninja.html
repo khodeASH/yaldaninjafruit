@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>نینجا فروت ایرانی - سس خرسی!</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: radial-gradient(circle at center, #3e2723 0%, #1b0000 100%);
+            font-family: 'Tahoma', 'Vazir', sans-serif;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            cursor: crosshair;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            color: #fff;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+        }
+        #score-box {
+            font-size: 28px;
+            font-weight: bold;
+            color: #ffd54f;
+        }
+        #lives-box {
+            font-size: 28px;
+            letter-spacing: 5px;
+        }
+        #overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.75);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            text-align: center;
+            pointer-events: auto;
+            backdrop-filter: blur(4px);
+            z-index: 10;
+        }
+        h1 {
+            font-size: 42px;
+            margin-bottom: 10px;
+            color: #ff5252;
+            text-shadow: 0 4px 10px rgba(255, 82, 82, 0.5);
+        }
+        p {
+            font-size: 18px;
+            margin-bottom: 25px;
+            color: #e0e0e0;
+            max-width: 80%;
+            line-height: 1.6;
+        }
+        button {
+            background: linear-gradient(45deg, #d32f2f, #ff5252);
+            border: none;
+            padding: 15px 40px;
+            font-size: 22px;
+            font-weight: bold;
+            color: white;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 6px 20px rgba(211, 47, 47, 0.6);
+            transition: transform 0.15s, box-shadow 0.15s;
+            font-family: inherit;
+        }
+        button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 8px 25px rgba(255, 82, 82, 0.8);
+        }
+        button:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div class="header">
+            <div id="score-box">امتیاز: <span id="score">0</span></div>
+            <div id="lives-box">❤️❤️❤️</div>
+        </div>
+    </div>
+
+    <div id="overlay">
+        <h1 id="title-text">نینجا فروت یلدایی 🍉</h1>
+        <p id="desc-text">هندوانه، انار و انگورها را با کشیدن موس یا انگشت نصف کنید!<br>مواظب <b>سس خرسی</b> باشید، به آن دست نزنید!</p>
+        <button id="start-btn">شروع بازی</button>
+    </div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives-box');
+    const overlay = document.getElementById('overlay');
+    const titleText = document.getElementById('title-text');
+    const descText = document.getElementById('desc-text');
+    const startBtn = document.getElementById('start-btn');
+
+    let width, height;
+    function resize() {
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    let gameActive = false;
+    let score = 0;
+    let lives = 3;
+    let entities = [];
+    let slicedParts = [];
+    let particles = [];
+    let floatingTexts = [];
+    let bladePath = [];
+    let isPointerDown = false;
+    let spawnTimer = 0;
+    let difficulty = 1;
+
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playSound(type) {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        const now = audioCtx.currentTime;
+        if (type === 'slice') {
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(600, now);
+            osc.frequency.exponentialRampToValueAtTime(150, now + 0.12);
+            gain.gain.setValueAtTime(0.3, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+            osc.start(now);
+            osc.stop(now + 0.12);
+        } else if (type === 'bomb') {
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(120, now);
+            osc.frequency.exponentialRampToValueAtTime(30, now + 0.6);
+            gain.gain.setValueAtTime(0.6, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.6);
+            osc.start(now);
+            osc.stop(now + 0.6);
+        } else if (type === 'miss') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(200, now);
+            osc.frequency.linearRampToValueAtTime(100, now + 0.25);
+            gain.gain.setValueAtTime(0.25, now);
+            gain.gain.linearRampToValueAtTime(0.01, now + 0.25);
+            osc.start(now);
+            osc.stop(now + 0.25);
+        }
+    }
+
+    function drawWatermelon(ctx, r) {
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#1b5e20';
+        ctx.fill();
+
+        ctx.save();
+        ctx.clip();
+        ctx.strokeStyle = '#66bb6a';
+        ctx.lineWidth = r * 0.18;
+        for (let i = -r; i <= r; i += r * 0.45) {
+            ctx.beginPath();
+            ctx.moveTo(i, -r);
+            ctx.quadraticCurveTo(i + r * 0.2, 0, i, r);
+            ctx.stroke();
+        }
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.strokeStyle = '#0d3b10';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+    }
+
+    function drawWatermelonHalf(ctx, r, side) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, r, side === 1 ? 0 : Math.PI, side === 1 ? Math.PI : Math.PI * 2);
+        ctx.closePath();
+        ctx.fillStyle = '#2e7d32';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.88, side === 1 ? 0 : Math.PI, side === 1 ? Math.PI : Math.PI * 2);
+        ctx.closePath();
+        ctx.fillStyle = '#e8f5e9';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.78, side === 1 ? 0 : Math.PI, side === 1 ? Math.PI : Math.PI * 2);
+        ctx.closePath();
+        ctx.fillStyle = '#ff1744';
+        ctx.fill();
+
+        ctx.fillStyle = '#212121';
+        const dir = side === 1 ? 1 : -1;
+        for (let a = 0.4; a < Math.PI - 0.3; a += 0.6) {
+            let sx = Math.cos(a * dir) * (r * 0.5);
+            let sy = Math.sin(a * dir) * (r * 0.5);
+            ctx.beginPath();
+            ctx.ellipse(sx, sy, 3, 5, a * dir, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+
+    function drawPomegranate(ctx, r) {
+        ctx.fillStyle = '#b71c1c';
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.25, -r * 0.85);
+        ctx.lineTo(-r * 0.3, -r * 1.2);
+        ctx.lineTo(-r * 0.1, -r * 1.05);
+        ctx.lineTo(0, -r * 1.25);
+        ctx.lineTo(r * 0.1, -r * 1.05);
+        ctx.lineTo(r * 0.3, -r * 1.2);
+        ctx.lineTo(r * 0.25, -r * 0.85);
+        ctx.closePath();
+        ctx.fill();
+
+        const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
+        grad.addColorStop(0, '#ff5252');
+        grad.addColorStop(0.6, '#c62828');
+        grad.addColorStop(1, '#7f0000');
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.95, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+    }
+
+    function drawPomegranateHalf(ctx, r, side) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.95, side === 1 ? 0 : Math.PI, side === 1 ? Math.PI : Math.PI * 2);
+        ctx.closePath();
+        ctx.fillStyle = '#b71c1c';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.82, side === 1 ? 0 : Math.PI, side === 1 ? Math.PI : Math.PI * 2);
+        ctx.closePath();
+        ctx.fillStyle = '#fff8e1';
+        ctx.fill();
+
+        const dir = side === 1 ? 1 : -1;
+        for (let rad = r * 0.25; rad < r * 0.72; rad += 11) {
+            for (let a = 0.25; a < Math.PI - 0.2; a += 0.35) {
+                let gx = Math.cos(a * dir) * rad;
+                let gy = Math.sin(a * dir) * rad;
+                ctx.beginPath();
+                ctx.arc(gx, gy, 4.5, 0, Math.PI * 2);
+                ctx.fillStyle = '#d50000';
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(gx - 1.5, gy - 1.5, 1.5, 0, Math.PI * 2);
+                ctx.fillStyle = '#ff8a80';
+                ctx.fill();
+            }
+        }
+        ctx.restore();
+    }
+
+    function drawGrape(ctx, r) {
+        ctx.strokeStyle = '#4e342e';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.7);
+        ctx.lineTo(0, -r * 1.15);
+        ctx.stroke();
+
+        ctx.fillStyle = '#43a047';
+        ctx.beginPath();
+        ctx.ellipse(r * 0.25, -r * 0.95, r * 0.25, r * 0.12, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+
+        const positions = [
+            [-0.45, -0.45], [0, -0.5], [0.45, -0.45],
+            [-0.55, -0.05], [-0.18, -0.05], [0.18, -0.05], [0.55, -0.05],
+            [-0.35, 0.35], [0, 0.35], [0.35, 0.35],
+            [-0.18, 0.7], [0.18, 0.7],
+            [0, 1.0]
+        ];
+
+        positions.forEach(([px, py]) => {
+            const gx = px * r * 0.85;
+            const gy = py * r * 0.85;
+            const gr = r * 0.28;
+
+            const grad = ctx.createRadialGradient(gx - gr*0.3, gy - gr*0.3, 1, gx, gy, gr);
+            grad.addColorStop(0, '#ce93d8');
+            grad.addColorStop(0.5, '#7b1fa2');
+            grad.addColorStop(1, '#4a148c');
+
+            ctx.beginPath();
+            ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+            ctx.fillStyle = grad;
+            ctx.fill();
+            ctx.strokeStyle = '#38006b';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+        });
+    }
+
+    function drawBearSauce(ctx, r) {
+        ctx.fillStyle = '#d50000';
+        ctx.strokeStyle = '#7f0000';
+        ctx.lineWidth = 2.5;
+
+        ctx.beginPath();
+        ctx.arc(-r * 0.42, -r * 0.42, r * 0.22, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(r * 0.42, -r * 0.42, r * 0.22, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+
+        ctx.beginPath();
+        ctx.ellipse(0, r * 0.3, r * 0.68, r * 0.75, 0, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.22, r * 0.52, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = '#ffcdd2';
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.12, r * 0.24, r * 0.18, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#212121';
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.18, r * 0.07, 0, Math.PI * 2);
+        ctx.arc(-r * 0.2, -r * 0.3, r * 0.06, 0, Math.PI * 2);
+        ctx.arc(r * 0.2, -r * 0.3, r * 0.06, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffeb3b';
+        ctx.strokeStyle = '#f57f17';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.28, -r * 0.68);
+        ctx.lineTo(r * 0.28, -r * 0.68);
+        ctx.lineTo(r * 0.12, -r * 1.15);
+        ctx.lineTo(-r * 0.12, -r * 1.15);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(0, r * 0.35, r * 0.42, r * 0.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#d50000';
+        ctx.font = `bold ${Math.floor(r * 0.32)}px Tahoma`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('سس!', 0, r * 0.36);
+    }
+
+    class Entity {
+        constructor() {
+            const types = ['watermelon', 'pomegranate', 'grape', 'bear_sauce'];
+            const rand = Math.random();
+            if (rand < 0.22) {
+                this.type = 'bear_sauce';
+            } else {
+                this.type = types[Math.floor(Math.random() * 3)];
+            }
+
+            this.radius = this.type === 'watermelon' ? 46 : (this.type === 'bear_sauce' ? 42 : 40);
+            this.x = Math.random() * (width - 160) + 80;
+            this.y = height + this.radius;
+
+            const targetX = width / 2 + (Math.random() - 0.5) * (width * 0.5);
+            this.vx = (targetX - this.x) * (0.012 + Math.random() * 0.008);
+            this.vy = -(Math.sqrt(2 * 0.28 * (height * (0.65 + Math.random() * 0.25))));
+
+            this.rotation = Math.random() * Math.PI * 2;
+            this.vRot = (Math.random() - 0.5) * 0.12;
+            this.sliced = false;
+        }
+
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+            this.vy += 0.28;
+            this.rotation += this.vRot;
+        }
+
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.rotate(this.rotation);
+
+            if (this.type === 'watermelon') drawWatermelon(ctx, this.radius);
+            else if (this.type === 'pomegranate') drawPomegranate(ctx, this.radius);
+            else if (this.type === 'grape') drawGrape(ctx, this.radius);
+            else if (this.type === 'bear_sauce') drawBearSauce(ctx, this.radius);
+
+            ctx.restore();
+        }
+    }
+
+    class SlicedPart {
+        constructor(x, y, vx, vy, rotation, type, radius, side) {
+            this.x = x;
+            this.y = y;
+            this.vx = vx + (side * 3);
+            this.vy = vy - 2;
+            this.rotation = rotation;
+            this.vRot = side * 0.1;
+            this.type = type;
+            this.radius = radius;
+            this.side = side;
+        }
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+            this.vy += 0.32;
+            this.rotation += this.vRot;
+        }
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.rotate(this.rotation);
+            if (this.type === 'watermelon') drawWatermelonHalf(ctx, this.radius, this.side);
+            else if (this.type === 'pomegranate') drawPomegranateHalf(ctx, this.radius, this.side);
+            else if (this.type === 'grape') {
+                ctx.fillStyle = '#7b1fa2';
+                ctx.beginPath();
+                ctx.arc(0, 0, this.radius * 0.35, 0, Math.PI * 2);
+                ctx.arc(12 * this.side, 10, this.radius * 0.3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+    }
+
+    class Particle {
+        constructor(x, y, color) {
+            this.x = x;
+            this.y = y;
+            const angle = Math.random() * Math.PI * 2;
+            const speed = Math.random() * 8 + 2;
+            this.vx = Math.cos(angle) * speed;
+            this.vy = Math.sin(angle) * speed;
+            this.radius = Math.random() * 6 + 3;
+            this.color = color;
+            this.alpha = 1;
+        }
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+            this.vy += 0.15;
+            this.alpha -= 0.025;
+        }
+        draw() {
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, this.alpha);
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+    }
+
+    class FloatingText {
+        constructor(x, y, text, color) {
+            this.x = x;
+            this.y = y;
+            this.text = text;
+            this.color = color;
+            this.alpha = 1;
+        }
+        update() {
+            this.y -= 2;
+            this.alpha -= 0.02;
+        }
+        draw() {
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, this.alpha);
+            ctx.fillStyle = this.color;
+            ctx.font = 'bold 26px Tahoma';
+            ctx.textAlign = 'center';
+            ctx.fillText(this.text, this.x, this.y);
+            ctx.restore();
+        }
+    }
+
+    function lineCircleIntersect(p1, p2, cx, cy, r) {
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return Math.hypot(cx - p1.x, cy - p1.y) <= r;
+        let t = ((cx - p1.x) * dx + (cy - p1.y) * dy) / lenSq;
+        t = Math.max(0, Math.min(1, t));
+        const closestX = p1.x + t * dx;
+        const closestY = p1.y + t * dy;
+        return Math.hypot(cx - closestX, cy - closestY) <= r;
+    }
+
+    function createSplash(x, y, type) {
+        let color = '#ff1744';
+        if (type === 'pomegranate') color = '#b71c1c';
+        else if (type === 'grape') color = '#8e24aa';
+        else if (type === 'bear_sauce') color = '#d50000';
+
+        const count = type === 'bear_sauce' ? 45 : 18;
+        for (let i = 0; i < count; i++) {
+            particles.push(new Particle(x, y, color));
+        }
+    }
+
+    function updateLivesUI() {
+        livesEl.innerText = '❤️'.repeat(Math.max(0, lives)) + '🖤'.repeat(Math.max(0, 3 - lives));
+    }
+
+    function gameOver(reason) {
+        gameActive = false;
+        titleText.innerText = reason === 'sauce' ? 'اوه! سس خرسی ترکید! 🐻💥' : 'بازی تمام شد!';
+        descText.innerHTML = `امتیاز نهایی شما: <b style="color:#ffd54f; font-size:26px;">${score}</b>`;
+        startBtn.innerText = 'بازی مجدد';
+        overlay.style.display = 'flex';
+    }
+
+    function startGame() {
+        score = 0;
+        lives = 3;
+        difficulty = 1;
+        entities = [];
+        slicedParts = [];
+        particles = [];
+        floatingTexts = [];
+        bladePath = [];
+        scoreEl.innerText = score;
+        updateLivesUI();
+        overlay.style.display = 'none';
+        gameActive = true;
+    }
+
+    startBtn.addEventListener('click', startGame);
+
+    function addBladePoint(x, y) {
+        if (!gameActive) return;
+        bladePath.push({ x, y, time: Date.now() });
+
+        if (bladePath.length >= 2) {
+            const p1 = bladePath[bladePath.length - 2];
+            const p2 = bladePath[bladePath.length - 1];
+            let comboCount = 0;
+
+            for (let i = entities.length - 1; i >= 0; i--) {
+                const ent = entities[i];
+                if (!ent.sliced && lineCircleIntersect(p1, p2, ent.x, ent.y, ent.radius)) {
+                    ent.sliced = true;
+
+                    if (ent.type === 'bear_sauce') {
+                        playSound('bomb');
+                        createSplash(ent.x, ent.y, 'bear_sauce');
+                        gameOver('sauce');
+                        return;
+                    } else {
+                        playSound('slice');
+                        comboCount++;
+                        score += 10;
+                        scoreEl.innerText = score;
+                        createSplash(ent.x, ent.y, ent.type);
+
+                        slicedParts.push(new SlicedPart(ent.x, ent.y, ent.vx, ent.vy, ent.rotation, ent.type, ent.radius, 1));
+                        slicedParts.push(new SlicedPart(ent.x, ent.y, ent.vx, ent.vy, ent.rotation, ent.type, ent.radius, -1));
+                        floatingTexts.push(new FloatingText(ent.x, ent.y, '+10', '#ffd54f'));
+
+                        entities.splice(i, 1);
+                    }
+                }
+            }
+
+            if (comboCount >= 2) {
+                const bonus = comboCount * 5;
+                score += bonus;
+                scoreEl.innerText = score;
+                floatingTexts.push(new FloatingText(p2.x, p2.y - 30, `کمبو ${comboCount}تایی! +${bonus}`, '#00e676'));
+            }
+        }
+    }
+
+    canvas.addEventListener('mousedown', (e) => {
+        isPointerDown = true;
+        bladePath = [{ x: e.clientX, y: e.clientY, time: Date.now() }];
+    });
+    window.addEventListener('mouseup', () => { isPointerDown = false; bladePath = []; });
+    canvas.addEventListener('mousemove', (e) => {
+        if (isPointerDown) addBladePoint(e.clientX, e.clientY);
+    });
+
+    canvas.addEventListener('touchstart', (e) => {
+        isPointerDown = true;
+        const t = e.touches[0];
+        bladePath = [{ x: t.clientX, y: t.clientY, time: Date.now() }];
+    });
+    window.addEventListener('touchend', () => { isPointerDown = false; bladePath = []; });
+    canvas.addEventListener('touchmove', (e) => {
+        if (isPointerDown) {
+            const t = e.touches[0];
+            addBladePoint(t.clientX, t.clientY);
+        }
+    });
+
+    function loop() {
+        ctx.clearRect(0, 0, width, height);
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
+        ctx.lineWidth = 2;
+        for (let y = 0; y < height; y += 60) {
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(width, y);
+            ctx.stroke();
+        }
+
+        if (gameActive) {
+            spawnTimer++;
+            const spawnInterval = Math.max(35, 95 - Math.floor(score / 40));
+            if (spawnTimer >= spawnInterval) {
+                spawnTimer = 0;
+                const count = Math.min(4, 1 + Math.floor(Math.random() * (1 + score / 150)));
+                for (let i = 0; i < count; i++) {
+                    entities.push(new Entity());
+                }
+            }
+        }
+
+        for (let i = particles.length - 1; i >= 0; i--) {
+            particles[i].update();
+            particles[i].draw();
+            if (particles[i].alpha <= 0) particles.splice(i, 1);
+        }
+
+        for (let i = entities.length - 1; i >= 0; i--) {
+            const ent = entities[i];
+            ent.update();
+            ent.draw();
+
+            if (ent.y > height + ent.radius + 20 && ent.vy > 0) {
+                if (gameActive && ent.type !== 'bear_sauce') {
+                    lives--;
+                    updateLivesUI();
+                    playSound('miss');
+                    floatingTexts.push(new FloatingText(ent.x, height - 40, 'از دست رفت! ❌', '#ff5252'));
+                    if (lives <= 0) {
+                        gameOver('lives');
+                    }
+                }
+                entities.splice(i, 1);
+            }
+        }
+
+        for (let i = slicedParts.length - 1; i >= 0; i--) {
+            slicedParts[i].update();
+            slicedParts[i].draw();
+            if (slicedParts[i].y > height + 100) slicedParts.splice(i, 1);
+        }
+
+        for (let i = floatingTexts.length - 1; i >= 0; i--) {
+            floatingTexts[i].update();
+            floatingTexts[i].draw();
+            if (floatingTexts[i].alpha <= 0) floatingTexts.splice(i, 1);
+        }
+
+        const now = Date.now();
+        bladePath = bladePath.filter(p => now - p.time < 140);
+        if (bladePath.length > 1) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(bladePath[0].x, bladePath[0].y);
+            for (let i = 1; i < bladePath.length; i++) {
+                ctx.lineTo(bladePath[i].x, bladePath[i].y);
+            }
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 6;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.shadowColor = '#00e5ff';
+            ctx.shadowBlur = 15;
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        requestAnimationFrame(loop);
+    }
+
+    loop();
+</script>
+</body>
+</html>
